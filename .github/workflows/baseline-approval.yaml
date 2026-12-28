@@ -1,0 +1,145 @@
+name: Baseline Approval
+
+# Requires a human to accept the pixels when a pull request moves the baseline images.
+# Why the acceptance is a label rather than a pull-request review is in
+# docs/design/vrt.md; what the person is expected to do is in vrt/README.md.
+#
+# The label's presence is not enough: it has to have been applied while the pull request
+# pointed at the images it points at now, or it accepted different ones. Reading that from
+# the push history rather than removing the label on push keeps the guard where a removal
+# cannot run — a fork's token is read-only.
+#
+# No `paths:` filter, deliberately — README.md says why every workflow runs on every PR.
+
+on:
+  pull_request:
+    # `labeled` is what lets the check turn green without a new push. `unlabeled` is the
+    # other direction: withdrawing an acceptance has to re-run the check, or the last
+    # green verdict would stand over a pull request whose acceptance is gone. Only a
+    # person reaches this trigger — the retake leaves `baseline-approve` alone
+    # (`baseline-retake.yaml`).
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  baseline-approval:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+
+    # A step's `if` cannot read `secrets`, only `env`. The app id is not a secret.
+    env:
+      BASELINE_APP_ID: ${{ secrets.BASELINE_APP_ID }}
+
+    steps:
+      - name: Harden the runner
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+            172.17.0.1
+          allowed-domains: |
+            github.com
+            api.github.com
+            codeload.github.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            *.blob.core.windows.net
+            *.githubapp.com
+            mise-versions.jdx.dev
+            nodejs.org
+            registry.npmjs.org
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Decide whether the baselines moved
+        id: moved
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          git fetch --no-tags --depth=1 origin "${BASE_REF}" >/dev/null 2>&1 || true
+
+          # Two commits, not `...` — the shallow-checkout reason `actions/diff-scope` gives.
+          # Not being able to answer means asking for the label.
+          if ! changed="$(git diff --name-only "origin/${BASE_REF}" HEAD -- baseline/images 2>/dev/null)"; then
+            echo 'moved=true' >> "$GITHUB_OUTPUT"
+            echo '::notice::Could not diff the pointer; asking for the label.'
+            exit 0
+          fi
+
+          if [ -z "${changed}" ]; then
+            echo 'moved=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'moved=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Note that there is nothing to accept
+        if: steps.moved.outputs.moved == 'false'
+        run: echo '基準画像は動いていません。' >> "$GITHUB_STEP_SUMMARY"
+
+      # From here on the tree is the base's. The verdict is the script's exit code, so a pull
+      # request that could supply the script could pass itself.
+      - name: Check out the base for the verdict
+        if: steps.moved.outputs.moved == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      - name: Setup mise and the pinned tools
+        if: steps.moved.outputs.moved == 'true'
+        uses: ./.github/actions/setup-mise
+        with:
+          tools: core:node aqua:pnpm/pnpm
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      # Not `setup-deps`: its cache can be written by an earlier run of the same pull request.
+      - name: Install dependencies
+        if: steps.moved.outputs.moved == 'true'
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      # Minted rather than using `GITHUB_TOKEN` for its rate limit; falls back when the app
+      # is absent (README § PR Comments).
+      - name: Mint a token for the API calls
+        id: api-token
+        if: steps.moved.outputs.moved == 'true' && env.BASELINE_APP_ID != ''
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        with:
+          app-id: ${{ secrets.BASELINE_APP_ID }}
+          private-key: ${{ secrets.BASELINE_APP_PRIVATE_KEY }}
+          permission-pull-requests: read
+          permission-issues: read
+          permission-contents: read
+
+      # Looked for on this pull request AND on the one that introduced the pointer commit:
+      # what is kept is that a human looked at THESE pixels, not which pull request they
+      # were looking at. The rules are in scripts/baseline-store/approval.ts.
+      - name: Require an acceptance of the current baselines
+        if: steps.moved.outputs.moved == 'true'
+        env:
+          GH_TOKEN: ${{ steps.api-token.outputs.token || secrets.GITHUB_TOKEN }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          pnpm exec tsx scripts/baseline-store approval | tee -a "$GITHUB_STEP_SUMMARY"
