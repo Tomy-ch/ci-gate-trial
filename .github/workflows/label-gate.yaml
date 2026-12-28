@@ -1,0 +1,80 @@
+name: Label Gate
+
+# Waits for the measurements that `run-a11y` and `run-lighthouse` start. Such a label can be
+# applied after `ci-gate` has given its verdict, so this is a required check of its own.
+#
+# It starts on every label and judges from scratch each time: the labels the pull request carries
+# now and every run on its head. A run that replaces a waiting one therefore takes over what that
+# one was waiting for. How it decides is in `scripts/ci-gate/README.md`.
+#
+# No `paths:` filter, deliberately — README.md says why every workflow runs on every PR.
+
+on:
+  pull_request:
+    # Not `unlabeled`: a measurement that failed stays red after its label is gone.
+    types: [opened, synchronize, reopened, labeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # A skipped required check counts as passed, so this job takes no `if`.
+  label-gate:
+    permissions:
+      contents: read
+      # Reads the runs of the measurements.
+      actions: read
+      # Reads the labels, and when each was applied.
+      pull-requests: read
+    runs-on: ubuntu-24.04
+    # Longer than `MEASUREMENT_DEADLINE` in `scripts/ci-gate/pace.ts`, so that the script gets to
+    # say why.
+    timeout-minutes: 65
+
+    steps:
+      - name: Harden the runner
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+            172.17.0.1
+          allowed-domains: |
+            github.com
+            api.github.com
+            codeload.github.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            *.blob.core.windows.net
+            *.githubapp.com
+            mise-versions.jdx.dev
+            nodejs.org
+            registry.npmjs.org
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup mise and the pinned tools
+        uses: ./.github/actions/setup-mise
+        with:
+          tools: core:node aqua:pnpm/pnpm
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      
+      - name: Install dependencies
+        uses: ./.github/actions/setup-deps
+      
+      - name: Wait for the measurements the labels asked for
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: pnpm exec tsx scripts/ci-gate --labels

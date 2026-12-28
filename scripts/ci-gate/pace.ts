@@ -4,6 +4,9 @@ const SECOND = 1000;
 /** 起動からこの時間で結論が出なければ、赤で終える。job の `timeout-minutes` より短く保つ。 */
 export const DEADLINE = 25 * 60 * SECOND;
 
+/** 計測を待つときの期限。job の `timeout-minutes` より短く、計測の job の上限以上に保つ。 */
+export const MEASUREMENT_DEADLINE = 60 * 60 * SECOND;
+
 /** 1 回の通信に許す時間。 */
 export const REQUEST_TIMEOUT = 30 * SECOND;
 

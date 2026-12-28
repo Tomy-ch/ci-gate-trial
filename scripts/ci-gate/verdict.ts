@@ -1,7 +1,10 @@
 import type { Run } from "./runs.js";
 
-/** 別の必須チェックとして、画像の承認を扱う workflow。 */
-const BASELINE_APPROVAL = ".github/workflows/baseline-approval.yaml";
+/** 別の必須チェックとして答えを出す workflow。 */
+const REQUIRED_SEPARATELY: ReadonlySet<string> = new Set([
+  ".github/workflows/baseline-approval.yaml",
+  ".github/workflows/label-gate.yaml",
+]);
 
 /** 赤と数えない結論。ここに無い結論は、知らないものも含めて赤にする。 */
 const PASSING: ReadonlySet<string> = new Set(["success", "skipped", "neutral"]);
@@ -55,7 +58,7 @@ export type RunsVerdict = {
  */
 export function judgeRuns(runs: readonly Run[], self: Run, pullRequest: number): RunsVerdict {
   const judged = runs.filter((run) => {
-    if (run.path.split("@")[0] === BASELINE_APPROVAL) return false;
+    if (REQUIRED_SEPARATELY.has(run.path.split("@")[0] ?? "")) return false;
     if (run.pullRequests.length === 0) {
       return run.workflowId !== self.workflowId || isNewer(run, self);
     }
