@@ -1,6 +1,6 @@
-import { errorMessage } from "../lib/error-message.js";
-import { pollInterval, requestedPause } from "./pace.js";
-import { assembleRuns, type Listing, parseRunsPage, type Run, type RunsPage } from "./runs.js";
+import { errorMessage } from "../lib/error-message.ts";
+import { pollInterval, requestedPause } from "./pace.ts";
+import { assembleRuns, type Listing, parseRunsPage, type Run, type RunsPage } from "./runs.ts";
 
 export const PAGE_SIZE = 100;
 

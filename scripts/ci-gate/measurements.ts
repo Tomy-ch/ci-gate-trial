@@ -1,6 +1,6 @@
-import { asArray, asRecord, asString, asTime } from "./answer.js";
-import type { Run } from "./runs.js";
-import { judgeRuns } from "./verdict.js";
+import { asArray, asRecord, asString, asTime } from "./answer.ts";
+import type { Run } from "./runs.ts";
+import { judgeRuns } from "./verdict.ts";
 
 /** ラベルと、それが計測を始める workflow。 */
 export const MEASUREMENTS: ReadonlyMap<string, string> = new Map([

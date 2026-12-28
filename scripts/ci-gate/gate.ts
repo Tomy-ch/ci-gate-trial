@@ -1,5 +1,5 @@
-import { errorMessage } from "../lib/error-message.js";
-import { CONFIRM_INTERVAL, DEADLINE, pollInterval } from "./pace.js";
+import { errorMessage } from "../lib/error-message.ts";
+import { CONFIRM_INTERVAL, DEADLINE, pollInterval } from "./pace.ts";
 import {
   describe,
   fingerprint,
@@ -13,9 +13,9 @@ import {
   TIMED_OUT,
   Undecided,
   untilRead,
-} from "./reader.js";
-import { parseRunsPage, type Run } from "./runs.js";
-import { findFailedNeeds, isSuperseded, judgeRuns } from "./verdict.js";
+} from "./reader.ts";
+import { parseRunsPage, type Run } from "./runs.ts";
+import { findFailedNeeds, isSuperseded, judgeRuns } from "./verdict.ts";
 
 const SUPERSEDED = "同じ PR に新しい実行があります";
 

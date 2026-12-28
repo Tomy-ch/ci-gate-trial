@@ -1,5 +1,5 @@
-import { errorMessage } from "../lib/error-message.js";
-import type { Conclusion } from "./gate.js";
+import { errorMessage } from "../lib/error-message.ts";
+import type { Conclusion } from "./gate.ts";
 import {
   judgeMeasurements,
   type LabelChange,
@@ -7,8 +7,8 @@ import {
   parseChangesPage,
   parseLabels,
   readRequests,
-} from "./measurements.js";
-import { CONFIRM_INTERVAL, MEASUREMENT_DEADLINE, pollInterval } from "./pace.js";
+} from "./measurements.ts";
+import { CONFIRM_INTERVAL, MEASUREMENT_DEADLINE, pollInterval } from "./pace.ts";
 import {
   describe,
   fingerprint,
@@ -20,7 +20,7 @@ import {
   type Session,
   type Subject,
   untilRead,
-} from "./reader.js";
+} from "./reader.ts";
 
 /**
  * ラベルが始めた計測を待ち、結論を出す。
