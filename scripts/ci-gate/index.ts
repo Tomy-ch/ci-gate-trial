@@ -3,14 +3,18 @@
 // PR の全部の検査を 1 つの結論にまとめる入口。
 //
 //   ci-gate           needs と、同じ head のほかの実行を読み、結論が出るまで待つ
+//   ci-gate --labels  ラベルが始めた計測だけを待つ（label-gate の job）
 //   ci-gate --once    一覧を 1 度読むだけで、結論は出さない（読めることの確認）
 //
-// 進め方は gate.ts、結論の決め方は verdict.ts、待ち方は pace.ts が持つ。
+// 進め方は gate.ts と label-gate.ts、結論の決め方は verdict.ts と measurements.ts、読み方は
+// reader.ts、待ち方は pace.ts が持つ。
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { errorMessage } from "../lib/error-message.js";
-import { type Ports, readRuns, runGate, type Subject } from "./gate.js";
+import { type Conclusion, runGate } from "./gate.js";
+import { runLabelGate } from "./label-gate.js";
 import { DEADLINE, REQUEST_TIMEOUT } from "./pace.js";
+import { type Ports, readRuns, type Subject } from "./reader.js";
 
 /**
  * 環境変数を読む。
@@ -83,7 +87,10 @@ async function main(): Promise<void> {
     return;
   }
 
-  const { passed, reason } = await runGate(required("NEEDS"), subject, ports);
+  const { passed, reason }: Conclusion =
+    process.argv[2] === "--labels"
+      ? await runLabelGate(subject, ports)
+      : await runGate(required("NEEDS"), subject, ports);
   console[passed ? "log" : "error"](`${passed ? "✅" : "❌"} ${reason}`);
   if (!passed) process.exit(1);
 }

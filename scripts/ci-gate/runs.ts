@@ -1,8 +1,12 @@
+import { asArray, asNumber, asRecord, asString, asTime } from "./answer.js";
+
 /** workflow の実行 1 つ。判定に使う項目だけを持つ。 */
 export type Run = {
   readonly id: number;
   readonly workflowId: number;
   readonly runNumber: number;
+  /** 作られた時刻。再実行しても変わらない。 */
+  readonly createdAt: number;
   readonly name: string;
   /** workflow 定義のパス。 */
   readonly path: string;
@@ -24,8 +28,7 @@ export type RunsPage = { readonly total: number; readonly runs: readonly Run[] }
  */
 export function parseRunsPage(body: string): RunsPage {
   const page = asRecord(JSON.parse(body), "応答");
-  const runs = page["workflow_runs"];
-  if (!Array.isArray(runs)) throw new TypeError("workflow_runs が配列として読めません");
+  const runs = asArray(page["workflow_runs"], "workflow_runs");
 
   return { total: asNumber(page["total_count"], "total_count"), runs: runs.map(parseRun) };
 }
@@ -39,15 +42,14 @@ export function parseRunsPage(body: string): RunsPage {
  */
 function parseRun(value: unknown): Run {
   const run = asRecord(value, "実行");
-  const pullRequests = run["pull_requests"];
-  if (!Array.isArray(pullRequests)) throw new TypeError("pull_requests が配列として読めません");
-
+  const pullRequests = asArray(run["pull_requests"], "pull_requests");
   const path = asString(run["path"], "path");
 
   return {
     id: asNumber(run["id"], "id"),
     workflowId: asNumber(run["workflow_id"], "workflow_id"),
     runNumber: asNumber(run["run_number"], "run_number"),
+    createdAt: asTime(run["created_at"], "created_at"),
     name: typeof run["name"] === "string" ? run["name"] : path,
     path,
     conclusion:
@@ -58,47 +60,6 @@ function parseRun(value: unknown): Run {
       asNumber(asRecord(entry, "pull_requests の要素")["number"], "number"),
     ),
   };
-}
-
-/**
- * 値を object として受け取る。
- *
- * @param value - 応答の値
- * @param name - 例外に出す項目の名前
- * @returns 渡された値
- * @throws object でないとき
- */
-function asRecord(value: unknown, name: string): Readonly<Record<string, unknown>> {
-  if (typeof value !== "object" || value === null) {
-    throw new TypeError(`${name} が object として読めません`);
-  }
-  return value as Readonly<Record<string, unknown>>;
-}
-
-/**
- * 値を数として受け取る。
- *
- * @param value - 応答の値
- * @param name - 例外に出す項目の名前
- * @returns 渡された値
- * @throws 数でないとき
- */
-function asNumber(value: unknown, name: string): number {
-  if (typeof value !== "number") throw new TypeError(`${name} が数として読めません`);
-  return value;
-}
-
-/**
- * 値を文字列として受け取る。
- *
- * @param value - 応答の値
- * @param name - 例外に出す項目の名前
- * @returns 渡された値
- * @throws 文字列でないとき
- */
-function asString(value: unknown, name: string): string {
-  if (typeof value !== "string") throw new TypeError(`${name} が文字列として読めません`);
-  return value;
 }
 
 /** ページを 1 つの一覧にまとめた結果。 */
