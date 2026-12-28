@@ -10,11 +10,11 @@
 // reader.ts、待ち方は pace.ts が持つ。
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { errorMessage } from "../lib/error-message.js";
-import { type Conclusion, runGate } from "./gate.js";
-import { runLabelGate } from "./label-gate.js";
-import { DEADLINE, REQUEST_TIMEOUT } from "./pace.js";
-import { type Ports, readRuns, type Subject } from "./reader.js";
+import { errorMessage } from "../lib/error-message.ts";
+import { type Conclusion, runGate } from "./gate.ts";
+import { runLabelGate } from "./label-gate.ts";
+import { DEADLINE, REQUEST_TIMEOUT } from "./pace.ts";
+import { type Ports, readRuns, type Subject } from "./reader.ts";
 
 /**
  * 環境変数を読む。

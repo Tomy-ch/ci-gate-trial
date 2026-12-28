@@ -1,4 +1,4 @@
-import { asArray, asNumber, asRecord, asString, asTime } from "./answer.js";
+import { asArray, asNumber, asRecord, asString, asTime } from "./answer.ts";
 
 /** workflow の実行 1 つ。判定に使う項目だけを持つ。 */
 export type Run = {

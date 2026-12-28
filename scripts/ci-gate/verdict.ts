@@ -1,4 +1,4 @@
-import type { Run } from "./runs.js";
+import type { Run } from "./runs.ts";
 
 /** 別の必須チェックとして答えを出す workflow。 */
 const REQUIRED_SEPARATELY: ReadonlySet<string> = new Set([
