@@ -7,3 +7,4 @@
 - `trial/a11y` と `trial/lighthouse` は、`run-a11y`、`run-lighthouse` のラベルが付いているときだけ読みます。`pass` は通過、`slow` は 3 分、`slower` は 6 分待って通過、`slow-fail-once` は 3 分待って落ち、再実行で通ります
 
 試しの 1 行。
+試しの 2 行目。
