@@ -1,0 +1,120 @@
+name: Check trigger
+description: Decide whether an expensive check has to run on this event, or can wait for the cadence that carries it
+
+# Run the scheduled checks on non-PR events, including pushes, scheduled runs and manual dispatches.
+# On pull requests, run for promotions into a deployed branch or when a caller's label matches.
+# Ordinary pull requests defer to the next full run.
+#
+# The job still starts and reports its context on every pull request; only the expensive steps
+# stand down (workflows/README.md, "Do not use `paths:` filters"). `diff-scope` is the same shape
+# applied to a different question, which is why the two compose: this action asks whether the
+# cadence can wait, `diff-scope` whether the diff can reach anything at all, and a step runs when
+# both say yes.
+
+inputs:
+  label:
+    required: false
+    default: ''
+    description: |
+      Newline-separated labels, ANY of which makes a pull request run now (e.g. `run-a11y`).
+
+      Omit it to ask the cadence question alone. That is for a caller whose answer is per
+      label rather than one verdict — `deferred-checks.yaml` names one check at a time, so a
+      label forcing one of them must not answer for the rest.
+  github-token:
+    required: false
+    default: ''
+    description: |
+      Reads the labels the pull request carries at the moment of asking (`pull-requests: read`).
+      Required together with `label`.
+
+      Asked in addition to the labels in the event. A run can wait for the one before it, and
+      labels added together arrive as separate events, so the event may lack the label that
+      asks for this check. Unless the run is the first one for a push, every label the pull
+      request ever carried counts too: the commit may already have a failed or cut-off run, and
+      standing down once the label is gone would pass without checking anything.
+
+outputs:
+  run:
+    value: ${{ steps.decide.outputs.run }}
+    description: '`true` when the expensive steps have to run on this event'
+  reason:
+    value: ${{ steps.decide.outputs.reason }}
+    description: Why, in one line. Written for a human reading the log, not parsed anywhere.
+
+runs:
+  using: composite
+  steps:
+    - name: Decide whether this event has to run the check
+      id: decide
+      shell: bash
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        EVENT_ACTION: ${{ github.event.action }}
+        BASE_REF: ${{ github.base_ref }}
+        LABEL: ${{ inputs.label }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        EVENT_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+      run: |
+        set -euo pipefail
+
+        # Without a token the label could never be found, and the check would silently stop being
+        # forceable by hand.
+        if [ -n "${LABEL}" ] && [ -z "${GH_TOKEN}" ]; then
+          echo "::error::check-trigger was given label without github-token."
+          exit 1
+        fi
+
+        decide() {
+          echo "run=$1" >> "$GITHUB_OUTPUT"
+          echo "reason=$2" >> "$GITHUB_OUTPUT"
+          echo "::notice::$2"
+          exit 0
+        }
+
+        if [ "${EVENT_NAME}" != "pull_request" ]; then
+          decide true "${EVENT_NAME} is the cadence itself; running."
+        fi
+
+        # The branches an environment is deployed from. Every workflow that runs on
+        # push carries the same list under `on.push.branches` — a trigger cannot ask the ruleset —
+        # so adding an environment edits each of those too. What is held in one place here is
+        # only the judgment made inside a job.
+        case "${BASE_REF}" in
+          develop | staging | production)
+            decide true "Promotion into ${BASE_REF}; the answer has to be complete here."
+            ;;
+        esac
+
+        labels=''
+        if [ -n "${LABEL}" ]; then
+          labels="$(jq -r '.[]' <<< "${EVENT_LABELS}")"
+        fi
+
+        # Not knowing is red: standing down here would report a success that checked nothing.
+        add_labels() {
+          local listed
+          if ! listed="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/$1?per_page=100" --jq "$2")"; then
+            echo "::error::check-trigger could not read the $1 of this pull request."
+            exit 1
+          fi
+          labels+=$'\n'"${listed}"
+        }
+
+        if [ -n "${LABEL}" ]; then
+          add_labels labels '.[].name'
+          if [ "${EVENT_ACTION}" != synchronize ] || [ "${GITHUB_RUN_ATTEMPT}" != 1 ]; then
+            add_labels events '.[] | select(.event == "labeled") | .label.name'
+          fi
+        fi
+
+        while IFS= read -r wanted; do
+          [ -n "${wanted}" ] || continue
+
+          if grep -Fxiq -- "${wanted}" <<< "${labels}"; then
+            decide true "Labelled ${wanted}; someone asked for it on this pull request."
+          fi
+        done <<< "${LABEL}"
+
+        decide false "Deferred to the next merge and the nightly pass; label to run it here."

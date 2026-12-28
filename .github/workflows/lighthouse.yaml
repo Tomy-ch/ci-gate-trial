@@ -49,17 +49,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Read trial/lighthouse when the label is attached
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+      - name: Decide whether to measure
+        id: trigger
+        uses: ./.github/actions/check-trigger
+        with:
+          label: run-lighthouse
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Read trial/lighthouse
+        if: steps.trigger.outputs.run == 'true'
         run: |
           set -euo pipefail
-          labels="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels?per_page=100" --jq '.[].name')"
-          if ! grep -qx 'run-lighthouse' <<<"$labels"; then
-            echo 'run-lighthouse is not attached. Nothing to measure.'
-            exit 0
-          fi
+          echo "Measuring, attempt $GITHUB_RUN_ATTEMPT."
           case "$(cat trial/lighthouse)" in
             pass) ;;
             slow) sleep 180 ;;

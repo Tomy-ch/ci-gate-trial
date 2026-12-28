@@ -1,6 +1,6 @@
-import { asArray, asRecord, asString, asTime } from "./answer.js";
-import type { Run } from "./runs.js";
-import { judgeRuns } from "./verdict.js";
+import { asArray, asRecord, asString, asTime } from "./answer.ts";
+import type { Run } from "./runs.ts";
+import { judgeRuns } from "./verdict.ts";
 
 /** ラベルと、それが計測を始める workflow。 */
 export const MEASUREMENTS: ReadonlyMap<string, string> = new Map([
@@ -24,10 +24,8 @@ export type MeasurementRequest = {
   readonly workflow: string;
   /** いま付いているか。 */
   readonly attached: boolean;
-  /** 最後に付いた時刻。分からなければ null。 */
+  /** 最後に付いた時刻。付いたことが無いか、分からなければ null。 */
   readonly since: number | null;
-  /** その後に外れた時刻。外れていなければ null。 */
-  readonly until: number | null;
 };
 
 /** 計測を見た結果。 */
@@ -36,9 +34,21 @@ export type MeasurementVerdict = {
   readonly failed: readonly Run[];
   /** 終わるのを待つ実行。 */
   readonly pending: readonly Run[];
-  /** 付いているのに、計測の実行がまだ一覧に無いラベル。 */
+  /** 付いたのに、答える計測の実行がまだ一覧に無いラベル。外れていても挙げる。 */
   readonly missing: readonly string[];
+  /** 判定に使った計測の実行。 */
+  readonly judged: readonly Run[];
 };
+
+/**
+ * この PR で、計測が頼まれたことがあるか。ラベルが外れていても、頼みは残る。
+ *
+ * @param request - 計測の頼み
+ * @returns 頼まれたことがあれば true
+ */
+export function wasAsked({ attached, since }: MeasurementRequest): boolean {
+  return attached || since !== null;
+}
 
 /**
  * PR に付いているラベルの名前を読む。
@@ -91,18 +101,10 @@ export function readRequests(
   return [...MEASUREMENTS].map(([label, workflow]) => {
     const own = changes.filter((change) => change.label === label);
     const asked = own.findLastIndex((change) => change.attached);
-    const removed = asked === -1 ? undefined : own[asked + 1];
     const attached = labels.includes(label);
 
-    // 付いているのに記録では外れているなら、記録がまだ追い付いていない。
-    const stale = attached && removed !== undefined;
-    return {
-      label,
-      workflow,
-      attached,
-      since: stale ? null : (own[asked]?.at ?? null),
-      until: removed?.at ?? null,
-    };
+    const contradicted = attached && asked !== own.length - 1;
+    return { label, workflow, attached, since: contradicted ? null : (own[asked]?.at ?? null) };
   });
 }
 
@@ -110,10 +112,17 @@ export function readRequests(
  * 同じ head の計測を見て、赤、未完了、まだ無いものを分ける。
  *
  * @remarks
- * **赤は、ラベルが外れていても数えます。** 外せば消えるなら、落ちた計測を無かったことにできます。
+ * **頼まれた計測は、ラベルが外れていても見ます。** 外せば消えるなら、落ちた計測を無かったことに
+ * できます。
  *
- * 計測は、始まった後にラベルを読みます。だから、最後に付いた時刻より後に作られた実行なら、何で
- * 始まったかによらず、そのラベルに答えています。
+ * 計測は、始まった後にラベルを読みます。だから、最後に付いた時刻以降に作られた実行なら、同じ秒で
+ * あっても、何で始まったかによらず、そのラベルに答えています。終わったか、通ったかは別に見ます。
+ *
+ * 答える実行に場所を譲った取り消しは、赤と数えません。答える実行が一覧に無い間も同じです。譲った
+ * 相手が、まだ見えていないだけのことがあるためです。
+ *
+ * 再実行した計測は、頼まれていなくても終わるまで待ち、取り消されていれば赤と数えます。前の試行が
+ * 落ちていたことが、一覧からは分からないためです。
  *
  * @param runs - 同じ head の実行の一覧
  * @param self - この gate が動いている実行
@@ -129,17 +138,31 @@ export function judgeMeasurements(
 ): MeasurementVerdict {
   const verdicts = requests.map((request) => {
     const own = runs.filter((run) => run.path.split("@")[0] === request.workflow);
-    const { failed, pending } = judgeRuns(own, self, pullRequest);
-    const answered = own.some(
+    const { failed, pending, judged } = judgeRuns(own, self, pullRequest);
+    const retried = pending.filter(({ attempt }) => attempt > 1);
+    if (!wasAsked(request)) return { failed, pending: retried, missing: [], judged };
+
+    const { label, since } = request;
+    const answers = own.filter(
       (run) =>
         (run.pullRequests.length === 0 || run.pullRequests.includes(pullRequest)) &&
-        answers(run, request),
+        since !== null &&
+        run.createdAt >= since,
     );
 
+    const yielded = (run: Run): boolean =>
+      run.conclusion === "cancelled" &&
+      run.attempt === 1 &&
+      (answers.length === 0 ||
+        answers.some(
+          (other) => other.runNumber > run.runNumber && other.conclusion !== "cancelled",
+        ));
+
     return {
-      failed,
-      pending: request.attached ? pending : pending.filter((run) => answers(run, request)),
-      missing: request.attached && !answered ? [request.label] : [],
+      failed: failed.filter((run) => !yielded(run)),
+      pending,
+      missing: answers.length === 0 ? [label] : [],
+      judged,
     };
   });
 
@@ -147,16 +170,6 @@ export function judgeMeasurements(
     failed: verdicts.flatMap(({ failed }) => failed),
     pending: verdicts.flatMap(({ pending }) => pending),
     missing: verdicts.flatMap(({ missing }) => missing),
+    judged: verdicts.flatMap(({ judged }) => judged),
   };
-}
-
-/**
- * ラベルが付いている間に作られた実行か。
- *
- * @param run - 見る実行
- * @param request - 計測の頼み
- * @returns ラベルが付いている間に作られていれば true
- */
-function answers(run: Run, { since, until }: MeasurementRequest): boolean {
-  return since !== null && run.createdAt >= since && (until === null || run.createdAt <= until);
 }

@@ -28,6 +28,8 @@ jobs:
       contents: read
       # Reads the runs of the measurements.
       actions: read
+      # Reads the check suites, to notice a run the list of runs left out.
+      checks: read
       # Reads the labels, and when each was applied.
       pull-requests: read
     runs-on: ubuntu-24.04
@@ -62,14 +64,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup mise and the pinned tools
+      - name: Set up the pinned Node
         uses: ./.github/actions/setup-mise
         with:
-          tools: core:node aqua:pnpm/pnpm
+          tools: core:node
           github-token: ${{ secrets.GITHUB_TOKEN }}
-      
-      - name: Install dependencies
-        uses: ./.github/actions/setup-deps
       
       - name: Wait for the measurements the labels asked for
         env:
@@ -77,4 +76,4 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
-        run: pnpm exec tsx scripts/ci-gate --labels
+        run: node scripts/ci-gate/index.ts --labels
