@@ -91,6 +91,8 @@ jobs:
       contents: read
       # Reads the result of the other workflows.
       actions: read
+      # Reads the check suites, to notice a run the list of runs left out.
+      checks: read
     runs-on: ubuntu-24.04
     # Longer than the deadline `scripts/ci-gate/pace.ts` holds, so that the script gets to say why.
     timeout-minutes: 30

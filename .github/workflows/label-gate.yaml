@@ -28,6 +28,8 @@ jobs:
       contents: read
       # Reads the runs of the measurements.
       actions: read
+      # Reads the check suites, to notice a run the list of runs left out.
+      checks: read
       # Reads the labels, and when each was applied.
       pull-requests: read
     runs-on: ubuntu-24.04

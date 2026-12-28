@@ -49,17 +49,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Read trial/a11y when the label is attached
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+      - name: Decide whether to measure
+        id: trigger
+        uses: ./.github/actions/check-trigger
+        with:
+          label: run-a11y
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Read trial/a11y
+        if: steps.trigger.outputs.run == 'true'
         run: |
           set -euo pipefail
-          labels="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels?per_page=100" --jq '.[].name')"
-          if ! grep -qx 'run-a11y' <<<"$labels"; then
-            echo 'run-a11y is not attached. Nothing to measure.'
-            exit 0
-          fi
+          echo "Measuring, attempt $GITHUB_RUN_ATTEMPT."
           case "$(cat trial/a11y)" in
             pass) ;;
             slow) sleep 180 ;;

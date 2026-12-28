@@ -1,16 +1,17 @@
 import { errorMessage } from "../lib/error-message.ts";
 import { CONFIRM_INTERVAL, DEADLINE, pollInterval } from "./pace.ts";
 import {
-  describe,
+  describeRuns,
+  ensureInTime,
   fingerprint,
   PAGE_SIZE,
   type Ports,
   pause,
   readCompleteListing,
+  readMismatches,
   readPage,
   type Session,
   type Subject,
-  TIMED_OUT,
   Undecided,
   untilRead,
 } from "./reader.ts";
@@ -39,7 +40,12 @@ export async function runGate(needs: string, subject: Subject, ports: Ports): Pr
     if (failedNeeds.length > 0) {
       return { passed: false, reason: `通っていない job: ${failedNeeds.join("、")}` };
     }
-    return await waitForRuns(subject, { ports, deadline: ports.now() + DEADLINE, resumeAt: 0 });
+    return await waitForRuns(subject, {
+      ports,
+      deadline: ports.now() + DEADLINE,
+      resumeAt: 0,
+      pauses: 0,
+    });
   } catch (error) {
     return { passed: false, reason: `結論を出せません: ${errorMessage(error)}` };
   }
@@ -59,19 +65,28 @@ async function waitForRuns(subject: Subject, session: Session): Promise<Conclusi
   let settled: string | null = null;
 
   for (;;) {
-    const { runs, self } = await readCompleteListing(subject, session);
+    const listing = await readCompleteListing(subject, session);
+    const { runs, self } = listing;
     const verdict = judgeRuns(runs, self, subject.pullRequest);
     if (verdict.failed.length > 0) {
-      return { passed: false, reason: `通っていない workflow: ${describe(verdict.failed)}` };
+      return { passed: false, reason: `通っていない workflow: ${describeRuns(verdict.failed)}` };
     }
     if (isSuperseded(runs, self, subject.pullRequest)) throw new Undecided(SUPERSEDED);
 
     // 読んだ直後に増えた実行を見落とさないよう、同じ答えが 2 度続いてから緑にする。
-    const snapshot = verdict.pending.length === 0 ? fingerprint(runs) : null;
-    if (snapshot !== null && snapshot === settled) return passInTime(verdict.judged, session);
+    const mismatches =
+      verdict.pending.length === 0
+        ? await readMismatches(subject.headSha, listing, verdict.judged, session)
+        : [];
+    const waiting = [describeRuns(verdict.pending), ...mismatches].filter(Boolean).join("、");
+    const snapshot = waiting === "" ? fingerprint(verdict.judged) : null;
+    if (snapshot !== null && snapshot === settled) {
+      ensureInTime(session);
+      return { passed: true, reason: `ほかの workflow ${verdict.judged.length} 件は通っています` };
+    }
     settled = snapshot;
 
-    if (snapshot === null) ports.log(`待っています: ${describe(verdict.pending)}`);
+    if (snapshot === null) ports.log(`待っています: ${waiting}`);
     const interval = snapshot === null ? pollInterval(ports.now() - startedAt) : CONFIRM_INTERVAL;
     await pause(interval, session);
     // 緑を決める一覧が最後に読んだものになるよう、一覧より先に読む。
@@ -80,32 +95,18 @@ async function waitForRuns(subject: Subject, session: Session): Promise<Conclusi
 }
 
 /**
- * 時間内なら、緑の結論を出す。
- *
- * @param judged - 結論を見た workflow の数
- * @param session - 読み続ける間に持ち回るもの
- * @returns 緑の結論
- * @throws 時間切れのとき
- */
-function passInTime(judged: number, session: Session): Conclusion {
-  if (session.ports.now() > session.deadline) throw new Undecided(TIMED_OUT);
-
-  return { passed: true, reason: `ほかの workflow ${judged} 件は通っています` };
-}
-
-/**
  * 同じ PR に、この gate より新しい実行が無いことを確かめる。
  *
  * @param self - この gate が動いている実行
  * @param subject - 答える対象
  * @param session - 読み続ける間に持ち回るもの
- * @throws 新しい実行があるとき
+ * @throws 新しい実行があるとき、時間切れのとき、読めないとき
  */
 async function ensureNewest(self: Run, subject: Subject, session: Session): Promise<void> {
   const branch = encodeURIComponent(subject.headBranch);
   const query = `branch=${branch}&event=pull_request&per_page=${PAGE_SIZE}`;
   const path = `/actions/workflows/${self.workflowId}/runs?${query}`;
-  const { runs } = await untilRead(() => readPage(path, parseRunsPage, session), session);
+  const { runs } = await untilRead(() => readPage(path, parseRunsPage, session));
 
   if (isSuperseded(runs, self, subject.pullRequest)) throw new Undecided(SUPERSEDED);
 }
