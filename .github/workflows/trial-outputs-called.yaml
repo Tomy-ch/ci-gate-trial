@@ -1,0 +1,37 @@
+name: TrialOutputsCalled
+on:
+  workflow_call:
+    inputs:
+      mode: { type: string, required: true }
+    outputs:
+      report:
+        value: ${{ jobs.work.outputs.report }}
+permissions:
+  contents: read
+jobs:
+  work:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      report: ${{ steps.name.outputs.report }}
+    steps:
+      - name: Stop before naming on a later attempt
+        if: inputs.mode == 'early' && github.run_attempt != '1'
+        run: exit 1
+      - name: Write the body
+        env:
+          MODE: ${{ inputs.mode }}
+        run: echo "${MODE} attempt ${GITHUB_RUN_ATTEMPT}" > body.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: trial-${{ inputs.mode }}-${{ github.run_attempt }}
+          path: body.txt
+          retention-days: 1
+      - name: Name the artifact
+        id: name
+        env:
+          MODE: ${{ inputs.mode }}
+        run: echo "report=trial-${MODE}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+      - name: Fail
+        if: inputs.mode != 'green'
+        run: exit 1

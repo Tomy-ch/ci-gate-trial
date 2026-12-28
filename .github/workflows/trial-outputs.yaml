@@ -1,0 +1,44 @@
+name: TrialOutputs
+on:
+  push:
+    branches: [trial/1077-outputs]
+permissions:
+  contents: read
+jobs:
+  green:
+    uses: ./.github/workflows/trial-outputs-called.yaml
+    with: { mode: green }
+  red:
+    uses: ./.github/workflows/trial-outputs-called.yaml
+    with: { mode: red }
+  # Attempt 1 names its artifact and then fails. Attempt 2 fails before it names anything.
+  early:
+    uses: ./.github/workflows/trial-outputs-called.yaml
+    with: { mode: early }
+  read:
+    needs: [green, red, early]
+    if: '!cancelled()'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Print what arrived
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "attempt ${GITHUB_RUN_ATTEMPT}"
+          echo "${NEEDS}"
+      - name: Take the red one
+        if: ${{ !cancelled() && needs.red.outputs.report != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ needs.red.outputs.report }}
+          path: red
+      - name: Take the green one
+        if: ${{ !cancelled() && needs.green.outputs.report != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ needs.green.outputs.report }}
+          path: green
+      - name: Print the bodies
+        if: '!cancelled()'
+        run: head -v red/* green/* || true
